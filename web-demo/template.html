@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review Based Product Recommendation System</title>
+<meta name="claude:search" content="A working demo of a review-based product recommender called ShopSage AI. Pick a user and budget to get ranked products, write a review to see its sentiment, and view reports with adjustable ranking weights. Navy and white shop-style interface with sample data.">
+<style>
+:root{--navy:#1f2a5a;--red:#c81e3c;--green:#1c7c3c;--bg:#f4f5fa;--card:#fff;--line:#e2e4ee;--mut:#5f6375}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:#222}
+header{background:var(--navy);color:#fff;padding:14px 24px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between}
+header b{font-size:21px}
+nav{display:flex;flex-wrap:wrap;gap:20px}
+nav a{color:#fff;text-decoration:none;padding-bottom:3px;border-bottom:3px solid transparent}
+nav a.on{border-color:var(--red)}
+main{max-width:1240px;margin:auto;padding:24px}
+h1{color:var(--navy);margin:0 0 2px;font-size:25px}
+h2{color:var(--navy);font-size:17px;margin:0 0 10px}
+.mut{color:var(--mut);font-size:13px}
+.note{background:#fff7e0;border:1px solid #ecd693;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:16px;margin-top:16px}
+.card{background:var(--card);border-radius:10px;padding:16px;box-shadow:0 1px 4px #0000001a;min-width:0}
+.top{display:flex;justify-content:space-between;gap:12px;font-weight:700;font-size:17px}
+.top span:last-child{color:var(--navy);white-space:nowrap}
+.bar{height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin:4px 0 12px}
+.bar i{display:block;height:100%;background:var(--green)}
+.tag{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:700;background:#e6e9f8;color:var(--navy);margin-right:4px}
+.g{background:#dff3e4;color:var(--green)}.r{background:#fbe0e4;color:var(--red)}
+.controls{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;align-items:end}
+label{font-size:12px;color:var(--mut);display:block}
+select,input,textarea{font:inherit;padding:8px;border:1px solid #cdd0de;border-radius:7px;background:#fff;color:#222;max-width:100%}
+textarea{width:100%;height:120px;margin:8px 0}
+button{font:600 14px system-ui;background:var(--red);color:#fff;border:0;border-radius:7px;padding:9px 16px;cursor:pointer}
+button.link{background:none;color:var(--navy);padding:0;text-decoration:underline;font-weight:500}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px;margin-top:16px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}
+th{background:var(--navy);color:#fff;text-align:left}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:16px 0}
+.stats b{display:block;font-size:27px;color:var(--navy)}
+.stars button{background:none;color:var(--red);font-size:24px;padding:0 2px}
+input[type=range]{width:100%;padding:0}
+</style>
+</head>
+<body>
+<header><b>ShopSage AI</b><nav>
+<a href="#home">How it works</a><a href="#recommendations">Recommendations</a><a href="#reviews">My Reviews</a><a href="#reports">Reports</a>
+</nav></header>
+<main>
+<div class="note">Demo with <b>sample products and users</b>. Review sentences are real Amazon sentences (UCI dataset, CC BY 4.0) assigned to these products at random. Sentiment here runs on a TF-IDF + Logistic Regression baseline, not BERT.</div>
+<div id="view"></div>
+</main>
+<script>
+const D=/*DATA*/null;
+const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rs=n=>'Rs. '+n.toLocaleString('en-IN');
+const DEF={alpha:.5,beta:.3,gamma:.2};
+let mine=[], S={user:1,budget:D.users[0].budget,cat:'',w:{...DEF},pid:1,stars:5,last:null};
+try{mine=JSON.parse(localStorage.getItem('rr-reviews'))||[]}catch(e){}
+
+/* sentiment: same maths as scikit-learn */
+const vocab=new Map(D.model.terms.map((t,i)=>[t,i]));
+function predict(text){
+  const w=text.toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu)||[], tf=new Map();
+  const add=t=>{const i=vocab.get(t);if(i!==undefined)tf.set(i,(tf.get(i)||0)+1)};
+  w.forEach(add); for(let i=1;i<w.length;i++)add(w[i-1]+' '+w[i]);
+  let norm=0,z=0; for(const[i,c]of tf)norm+=(c*D.model.idf[i])**2;
+  if(norm)for(const[i,c]of tf)z+=c*D.model.idf[i]/Math.sqrt(norm)*D.model.coef[i];
+  return {p:1/(1+Math.exp(-(z+D.model.b))),known:tf.size};
+}
+const allReviews=()=>D.reviews.concat(mine);
+function stats(){
+  const all=allReviews(), s0=all.reduce((a,r)=>a+r.p,0)/all.length, m=10;
+  return D.products.map(p=>{const v=all.filter(r=>r.product_id===p.id), n=v.length;
+    return {...p,n,pos:n?Math.round(100*v.filter(r=>r.p>=.5).length/n):0,
+      rating:n?(v.reduce((a,r)=>a+r.rating,0)/n).toFixed(1):'-',
+      s:(v.reduce((a,r)=>a+r.p,0)+m*s0)/(n+m)}});
+}
+/* recommender */
+const hist={}; D.interactions.forEach(x=>(hist[x.user_id]??=new Set).add(x.product_id));
+const N=D.products.length, cols=D.products.map(p=>new Set(D.interactions.filter(x=>x.product_id===p.id).map(x=>x.user_id)));
+const itemSim=cols.map((a,i)=>cols.map((b,j)=>{if(i===j||!a.size||!b.size)return 0;let c=0;for(const u of a)if(b.has(u))c++;return c/Math.sqrt(a.size*b.size)}));
+const norm=v=>{const m=Math.max(...v);return m>0?v.map(x=>x/m):v};
+const fit=(price,b)=>!b||price<=b?1:Math.exp(-(price-b)/(.25*b));
+function recommend(){
+  const liked=hist[S.user]||new Set, idx=[...liked].map(i=>i-1), mean=M=>norm(M.map(r=>idx.reduce((a,j)=>a+r[j],0)/idx.length));
+  const cf=idx.length?mean(itemSim):Array(N).fill(0), cb=idx.length?mean(D.contentSim):Array(N).fill(0);
+  return stats().map((p,i)=>{
+    const rel=idx.length?.6*cf[i]+.4*cb[i]:.5, f=fit(p.price,S.budget), why=[];
+    if(cf[i]>=.5)why.push('liked by buyers with similar taste');
+    if(cb[i]>=.5)why.push('similar to items you viewed');
+    if(p.s>=.75)why.push('mostly positive reviews');
+    why.push(f===1?'within your budget':'above your budget');
+    const t=why.join(', ');
+    return {...p,f,rel,score:S.w.alpha*rel+S.w.beta*p.s+S.w.gamma*f,why:t[0].toUpperCase()+t.slice(1)};
+  }).filter(p=>!liked.has(p.id)&&(!S.cat||p.category===S.cat)).sort((a,b)=>b.score-a.score||a.id-b.id).slice(0,8);
+}
+const cats=[...new Set(D.products.map(p=>p.category))];
+const opts=(list,cur)=>list.map(([v,t])=>`<option value="${esc(v)}" ${v==cur?'selected':''}>${esc(t)}</option>`).join('');
+
+const views={
+home(){return `<h1>Review Based Product Recommendation System</h1><p class="mut">Sentiment-aware and price-aware recommendations for e-commerce</p>
+<div class="two">
+<div class="card"><h2>Pipeline</h2><ol><li>Reviews and product data are cleaned and tokenised</li><li>A sentiment model scores every review</li><li>Scores are combined into a product sentiment score</li><li>A hybrid recommender mixes collaborative and content-based filtering</li><li>Products are ranked with the user's budget</li></ol></div>
+<div class="card"><h2>Formulas</h2><p><b>Final score</b> = α × Relevance + β × Sentiment + γ × PriceFit</p><p><b>Relevance</b> = 0.6 × CF + 0.4 × Content</p><p><b>Sentiment</b> = (n×s + 10×s0) / (n + 10)</p><p><b>PriceFit</b> = 1 within budget, falls towards 0 above it</p><p class="mut">s = mean positive probability of a product's n reviews; s0 = mean over all reviews.</p></div></div>
+<p><a href="#recommendations">Try the recommendations</a></p>`},
+recommendations(){
+  const users=[[0,'New user (no history)'],...D.users.slice(0,12).map(u=>[u.id,u.name])];
+  const seen=[...(hist[S.user]||[])].map(i=>D.products[i-1].name);
+  return `<h1>Recommended for you</h1><div class="mut">Ranked by relevance, review sentiment and price fit</div>
+<div class="controls"><div><label for="u">User</label><select id="u">${opts(users,S.user)}</select></div>
+<div><label for="b">Maximum budget (Rs.)</label><input id="b" type="number" min="100" step="100" value="${S.budget}"></div>
+<div><label for="c">Category</label><select id="c">${opts([['','All'],...cats.map(c=>[c,c])],S.cat)}</select></div></div>
+<p class="mut">${seen.length?'Already viewed: '+esc(seen.join(', ')):'No history yet, so ranking uses reviews and price only.'}</p>
+<div class="grid">${recommend().map((p,i)=>`<div class="card"><div class="top"><span>#${i+1} ${esc(p.name)}</span><span>${rs(p.price)}</span></div>
+<div class="mut">${p.category} | Rating ${p.rating}/5 | ${p.n} reviews</div><div>Positive reviews: <b>${p.pos}%</b></div><div class="bar"><i style="width:${p.pos}%"></i></div>
+<span class="tag g">Sentiment ${p.s.toFixed(2)}</span><span class="tag ${p.f===1?'':'r'}">${p.f===1?'Within budget':'Above budget'}</span><span class="tag">Score ${p.score.toFixed(2)}</span>
+<p style="margin:10px 0 6px"><b>Why:</b> ${p.why}</p><button class="link" data-review="${p.id}">Write a review</button></div>`).join('')}</div>`},
+reviews(){
+  const p=stats()[S.pid-1], l=S.last;
+  const recent=allReviews().filter(r=>r.product_id===S.pid).slice(-6).reverse();
+  return `<h1>Write a review</h1><div class="controls"><div><label for="pid">Product</label><select id="pid">${opts(D.products.map(x=>[x.id,x.name]),S.pid)}</select></div></div>
+<div class="two"><div class="card"><div class="stars">Your rating: ${[1,2,3,4,5].map(n=>`<button data-star="${n}" aria-label="${n} stars">${n<=S.stars?'★':'☆'}</button>`).join('')}</div>
+<textarea id="t" maxlength="2000" placeholder="Sound quality is great and the battery easily lasts two days..." aria-label="Your review"></textarea>
+<button id="go">Submit review</button> <span id="err" class="mut"></span><p class="mut">English only. Reviews you add stay in your own browser.</p></div>
+<div class="card"><h2>Sentiment result</h2>${l?`<p>Label <span class="tag ${l.p>=.5?'g':'r'}">${l.p>=.5?'Positive':'Negative'}</span></p>Confidence: <b>${Math.round(100*Math.max(l.p,1-l.p))}%</b><div class="bar"><i style="width:${100*Math.max(l.p,1-l.p)}%"></i></div>
+Product sentiment score<div style="font-size:28px;font-weight:700;color:var(--navy)">${l.before.toFixed(3)} → ${l.after.toFixed(3)}</div>`:'<p class="mut">Submit a review to see its label and confidence.</p>'}
+<div class="mut">Based on ${p.n} reviews (${p.pos}% positive)</div></div></div>
+<div class="card" style="margin-top:16px"><h2>Recent reviews</h2>${recent.map(r=>`<p><span class="tag ${r.p>=.5?'g':'r'}">${r.p>=.5?'Positive':'Negative'}</span> ${'★'.repeat(r.rating)} ${esc(r.text)}</p>`).join('')}
+${mine.length?'<button class="link" id="clear">Remove my reviews</button>':''}</div>`},
+reports(){
+  const st=stats().sort((a,b)=>b.s-a.s), all=allReviews(), pos=Math.round(100*all.filter(r=>r.p>=.5).length/all.length);
+  return `<h1>Product sentiment report</h1><div class="mut">Admin view (demo: changes apply only in your browser)</div>
+<div class="stats">${[['Reviews analysed',all.length],['Positive',pos+'%'],['Negative',100-pos+'%'],['Baseline accuracy',(100*D.sm.accuracy).toFixed(1)+'%'],['Baseline F1',D.sm.f1.toFixed(3)]].map(([a,b])=>`<div class="card"><span class="mut">${a}</span><b>${b}</b></div>`).join('')}</div>
+<div class="two"><div class="card"><h2>Ranking weights</h2>${[['alpha','Relevance (α)'],['beta','Sentiment (β)'],['gamma','Price fit (γ)']].map(([k,n])=>`<label for="${k}">${n}: <b id="${k}v">${S.w[k].toFixed(2)}</b></label><input type="range" id="${k}" min="0" max="1" step="0.05" value="${S.w[k]}">`).join('')}
+<p><button id="apply">Update model</button> <button class="link" id="reset">Reset</button> <span class="mut" id="msg"></span></p></div>
+<div class="card"><h2>Recommender evaluation</h2><div class="scroll"><table><tr><th>Method</th><th>Precision@5</th><th>Recall@5</th></tr>${Object.entries(D.rm).map(([k,v])=>`<tr><td>${k}</td><td>${v['precision@5'].toFixed(3)}</td><td>${v['recall@5'].toFixed(3)}</td></tr>`).join('')}</table></div>
+<p class="mut">Measured on synthetic interactions (2 items hidden per user). Accuracy and F1 above: 10-fold cross-validation on ${D.sm.n} real sentences.</p></div></div>
+<div class="scroll" style="margin-top:16px"><table><tr><th>#</th><th>Product</th><th>Price</th><th>Rating</th><th>Reviews</th><th>Positive</th><th>Sentiment</th></tr>${st.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.name)}</td><td>${rs(p.price)}</td><td>${p.rating}</td><td>${p.n}</td><td>${p.pos}%</td><td><b>${p.s.toFixed(2)}</b></td></tr>`).join('')}</table></div>`}
+};
+const page=()=>views[location.hash.slice(1)]?location.hash.slice(1):'recommendations';
+function render(){
+  const v=page(); $('#view').innerHTML=views[v]();
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+v));
+}
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+addEventListener('change',e=>{const t=e.target;
+  if(t.id==='u'){S.user=+t.value;S.budget=D.users[S.user-1]?.budget||2000}
+  else if(t.id==='b')S.budget=Math.max(0,+t.value||0);
+  else if(t.id==='c')S.cat=t.value;
+  else if(t.id==='pid'){S.pid=+t.value;S.last=null}
+  else return; render()});
+addEventListener('input',e=>{const l=$('#'+e.target.id+'v');if(l)l.textContent=(+e.target.value).toFixed(2)});
+addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.review){S.pid=+t.dataset.review;S.last=null;location.hash='reviews'}
+  else if(t.dataset.star){S.stars=+t.dataset.star;document.querySelectorAll('[data-star]').forEach(b=>b.textContent=b.dataset.star<=S.stars?'★':'☆')}
+  else if(t.id==='go'){const text=$('#t').value.trim(), r=predict(text);
+    if(text.length<3||!r.known){$('#err').textContent='Write a short review in English with a few common words.';return}
+    const before=stats()[S.pid-1].s; mine.push({product_id:S.pid,text,rating:S.stars,p:r.p});
+    try{localStorage.setItem('rr-reviews',JSON.stringify(mine))}catch(e){}
+    S.last={p:r.p,before,after:stats()[S.pid-1].s};render()}
+  else if(t.id==='clear'){mine=[];S.last=null;try{localStorage.removeItem('rr-reviews')}catch(e){}render()}
+  else if(t.id==='apply'){const v=['alpha','beta','gamma'].map(k=>+$('#'+k).value), s=v[0]+v[1]+v[2];
+    if(!s){$('#msg').textContent='At least one weight must be above 0.';return}
+    S.w={alpha:v[0]/s,beta:v[1]/s,gamma:v[2]/s};render();$('#msg').textContent='Updated. Recommendations now use these weights.'}
+  else if(t.id==='reset'){S.w={...DEF};render()}
+});
+render();
+</script>
+</body>
+</html>

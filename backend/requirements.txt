@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+scikit-learn
+numpy
+joblib
+pytest
+httpx
+# for PostgreSQL:
+psycopg2-binary
+# for BERT-BiGRU training / inference:
+torch
+transformers
