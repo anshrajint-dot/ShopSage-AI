@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Review Based Product Recommendation System
 
 ## Run
@@ -37,3 +38,6 @@ expects it to. The interactions are synthetic, so re-run the evaluation on real 
   so they look more accurate than on unseen text. The 84.3% figure is cross-validated.
 
 Not included: login/authentication, Redis caching, ShopSage AI integration, live price tracking.
+=======
+# ShopSage-AI
+>>>>>>> origin/main
